@@ -4,8 +4,9 @@ import re
 
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                              QHBoxLayout, QLabel, QLineEdit, QPushButton, 
-                             QTextEdit, QTableWidget, QTableWidgetItem, QMessageBox, QHeaderView)
-from PySide6.QtGui import QFont, QBrush, QColor
+                             QTextEdit, QTableWidget, QTableWidgetItem, QMessageBox, 
+                             QHeaderView, QAbstractItemView)
+from PySide6.QtGui import QFont, QBrush, QColor, QAction, QIcon
 from PySide6.QtCore import Qt
 
 # 1. МАТЕМАТИЧЕСКИЙ ПАРСЕР (AST)
@@ -285,7 +286,9 @@ class BooleanCalculator(QMainWindow):
         super().__init__()
         self.setWindowTitle("Инженерный калькулятор булевых функций")
         self.resize(1250, 850)
-        
+        self.setWindowIcon(QIcon('icon.ico'))
+        self._create_menu_bar()
+
         main_widget = QWidget()
         self.setCentralWidget(main_widget)
         main_layout = QHBoxLayout(main_widget)
@@ -337,6 +340,7 @@ class BooleanCalculator(QMainWindow):
         right_layout = QVBoxLayout(right_panel)
         right_layout.setContentsMargins(0, 0, 0, 0)
         self.truth_table = QTableWidget()
+        self.truth_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         right_layout.addWidget(QLabel("Таблица истинности:"))
         right_layout.addWidget(self.truth_table)
         
@@ -360,6 +364,7 @@ class BooleanCalculator(QMainWindow):
             combinations = list(itertools.product([0, 1], repeat=num_vars))
             results = [1 if evaluate_ast(ast_root, {v: k for v, k in zip(variables, combo)}) else 0 for combo in combinations]
                 
+            # Отрисовка таблицы истинности
             if num_vars <= 6:
                 self.truth_table.setVisible(True)
                 self.truth_table.clear()
@@ -377,6 +382,7 @@ class BooleanCalculator(QMainWindow):
                     res_item = QTableWidgetItem(str(res))
                     res_item.setTextAlignment(Qt.AlignCenter)
                     res_item.setFont(QFont("Arial", 10, QFont.Bold))
+                    res_item.setForeground(QBrush(QColor("#000000")))
                     if res == 1:
                         res_item.setBackground(QBrush(QColor("#e2f0d9")))
                     else:
@@ -385,6 +391,7 @@ class BooleanCalculator(QMainWindow):
             else:
                 self.truth_table.clear()
 
+            # Получение аналитических форм
             sdnf_str, sknf_str = build_large_sdnf_sknf(variables, results)
             zhegalkin_coefs = fast_zhegalkin(results)
             
@@ -397,19 +404,47 @@ class BooleanCalculator(QMainWindow):
             mdnf = minimize_via_grid(variables, results, target_val=1)
             mknf = minimize_via_grid(variables, results, target_val=0)
             
+            # === НОВАЯ ЛОГИКА ФОРМИРОВАНИЯ ВЫВОДА ===
             text_res = f"ПЕРЕМЕННЫЕ: {', '.join(variables)}\n\n"
-            text_res += f"СДНФ:\n  {sdnf_str}\n\n"
-            text_res += f"СКНФ:\n  {sknf_str}\n\n"
-            text_res += f"ПОЛИНОМ ЖЕГАЛКИНА:\n  {zhegalkin_str}\n\n"
             
-            if num_vars <= 5:
-                text_res += f"МИНИМИЗИРОВАННАЯ ДНФ: {mdnf}\n\n"
-                text_res += f"МИНИМИЗИРОВАННАЯ КНФ: {mknf}\n"
+            is_all_ones = all(r == 1 for r in results)
+            is_all_zeros = all(r == 0 for r in results)
+            
+            if is_all_ones:
+                text_res += "ОПИСАНИЕ:\n  Функция является тождественно истинной (всегда 1).\n\n"
+                text_res += f"СДНФ:\n  {sdnf_str}\n\n"
+                text_res += f"ПОЛИНОМ ЖЕГАЛКИНА:\n  {zhegalkin_str}\n\n"
+            elif is_all_zeros:
+                text_res += "ОПИСАНИЕ:\n  Функция является тождественно ложной (всегда 0).\n\n"
+                text_res += f"СКНФ:\n  {sknf_str}\n\n"
+                text_res += f"ПОЛИНОМ ЖЕГАЛКИНА:\n  {zhegalkin_str}\n\n"
+            else:
+                # Значения функции 1
+                text_res += "=== ЗНАЧЕНИЯ ФУНКЦИИ 1 ===\n"
+                text_res += f"СДНФ:\n  {sdnf_str}\n\n"
+                if num_vars <= 5:
+                    text_res += f"МИНИМИЗИРОВАННАЯ ДНФ:\n  {mdnf}\n\n"
+                text_res += f"ПОЛИНОМ ЖЕГАЛКИНА:\n  {zhegalkin_str}\n\n"
+                
+                # Значения функции 0
+                text_res += "=== ЗНАЧЕНИЯ ФУНКЦИИ 0 ===\n"
+                text_res += f"СКНФ:\n  {sknf_str}\n\n"
+                if num_vars <= 5:
+                    text_res += f"МИНИМИЗИРОВАННАЯ КНФ:\n  {mknf}\n\n"
+                text_res += f"ПОЛИНОМ ЖЕГАЛКИНА:\n  {zhegalkin_str}\n\n"
             
             self.result_output.setText(text_res)
             
-            self.karnaugh_dnf_output.setText(self.get_txt_karnaugh(variables, results, target_val=1))
-            self.karnaugh_knf_output.setText(self.get_txt_karnaugh(variables, results, target_val=0))
+            # Отрисовка карт Карно
+            if is_all_ones:
+                self.karnaugh_dnf_output.setText(self.get_txt_karnaugh(variables, results, target_val=1))
+                self.karnaugh_knf_output.setText("Не строится: функция тождественно истинна (нет нулей).")
+            elif is_all_zeros:
+                self.karnaugh_dnf_output.setText("Не строится: функция тождественно ложна (нет единиц).")
+                self.karnaugh_knf_output.setText(self.get_txt_karnaugh(variables, results, target_val=0))
+            else:
+                self.karnaugh_dnf_output.setText(self.get_txt_karnaugh(variables, results, target_val=1))
+                self.karnaugh_knf_output.setText(self.get_txt_karnaugh(variables, results, target_val=0))
             
         except Exception as e:
             QMessageBox.critical(self, "Ошибка", str(e))
@@ -452,6 +487,84 @@ class BooleanCalculator(QMainWindow):
                     map_str += format_txt_cell(fb, results[int(fb, 2)]) + " "
                 map_str += "\n"
         return map_str
+    
+    # ==========================================
+    # ВЕРХНЕЕ МЕНЮ И ДОПОЛНИТЕЛЬНЫЕ ФУНКЦИИ
+    # ==========================================
+
+    def _create_menu_bar(self):
+        menubar = self.menuBar()
+        
+        # --- Меню "Файл" ---
+        file_menu = menubar.addMenu("Файл")
+        
+        exit_action = QAction("Выход", self)
+        exit_action.setShortcut("Ctrl+Q")
+        exit_action.triggered.connect(self.close)
+        file_menu.addAction(exit_action)
+        
+        # --- Меню "Действия" ---
+        action_menu = menubar.addMenu("Действия")
+        
+        calc_action = QAction("Рассчитать", self)
+        calc_action.setShortcut("Return") # Enter тоже будет запускать расчет
+        calc_action.triggered.connect(self.calculate)
+        action_menu.addAction(calc_action)
+        
+        clear_action = QAction("Очистить всё", self)
+        clear_action.setShortcut("Ctrl+Del")
+        clear_action.triggered.connect(self.clear_all)
+        action_menu.addAction(clear_action)
+        
+        # --- Меню "Справка" ---
+        help_menu = menubar.addMenu("Справка")
+        
+        syntax_action = QAction("Синтаксис ввода", self)
+        syntax_action.triggered.connect(self.show_syntax)
+        help_menu.addAction(syntax_action)
+        
+        about_action = QAction("О программе", self)
+        about_action.setShortcut("F1")
+        about_action.triggered.connect(self.show_about)
+        help_menu.addAction(about_action)
+
+    def clear_all(self):
+        """Очищает все поля ввода и вывода."""
+        self.input_expr.clear()
+        self.result_output.clear()
+        self.karnaugh_dnf_output.clear()
+        self.karnaugh_knf_output.clear()
+        self.truth_table.clear()
+        self.truth_table.setRowCount(0)
+        self.truth_table.setColumnCount(0)
+
+    def show_syntax(self):
+        """Показывает справку по синтаксису."""
+        QMessageBox.information(self, "Синтаксис ввода",
+            "Поддерживаемые логические операции:\n\n"
+            "• И (AND):  &  или  *\n"
+            "• ИЛИ (OR):  |  или  +\n"
+            "• ИСКЛ. ИЛИ (XOR):  ⊕  или  ^\n"
+            "• ОТРИЦАНИЕ (NOT):  ¬  или  ~\n"
+            "• ИМПЛИКАЦИЯ:  ->\n"
+            "• ЭКВИВАЛЕНТНОСТЬ:  <->  или  =\n\n"
+            "Приоритет операций можно регулировать скобками ( ).")
+
+    def show_about(self):
+        """Показывает информацию о программе."""
+        QMessageBox.about(self, "О программе",
+            "<b>Инженерный калькулятор булевых функций</b><br><br>"
+            "<b>Версия:</b> 1.2<br><br>"
+            "Программа предназначена для анализа логических выражений: "
+            "построения таблиц истинности, карт Карно, вычисления СДНФ, СКНФ, "
+            "полинома Жегалкина и минимизации логических функций.<br><br>"
+            "<b>Используемые технологии:</b><br>"
+            "• Язык программирования: Python<br>"
+            "• Графический интерфейс: PySide6 (Qt for Python)<br>"
+            "• Модули и алгоритмы: Системный парсинг (AST-дерево), itertools, регулярные выражения (re), алгоритм быстрого преобразования Жегалкина<br><br>"
+            "<b>Разработчики:</b> Росляков Максим Александрович, Романов Даниил Витальевич<br>"
+            "<b>Руководитель:</b> Шнякина Елена Александровна<br><br>"
+            "<i>Поддерживает до 10 переменных для аналитики и до 6 для таблиц истинности.</i>")
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
